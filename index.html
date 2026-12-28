@@ -1,0 +1,751 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QuickDrop — Cross-Device Text Sync</title>
+
+  <!-- Lightweight QR Code CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+  <!-- Firebase Compat SDKs (Lightweight, works in single-file HTML without bundlers) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+
+  <style>
+    :root {
+      --bg: #0f1115;
+      --surface: #181b21;
+      --surface-hover: #22262f;
+      --border: #2a2f3a;
+      --text: #f3f4f6;
+      --text-muted: #9ca3af;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --radius: 12px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 16px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 560px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* Header */
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 4px;
+    }
+
+    .brand {
+      font-size: 1.2rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--danger);
+    }
+
+    .status-badge.connected .status-dot { background: var(--success); box-shadow: 0 0 8px var(--success); }
+    .status-badge.connected { color: var(--success); border-color: rgba(16, 185, 129, 0.3); }
+    .status-badge.waiting .status-dot { background: var(--warning); }
+    .status-badge.waiting { color: var(--warning); }
+
+    /* Cards */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Inputs & Buttons */
+    input[type="text"], textarea {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      padding: 12px;
+      font-size: 1rem;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+
+    input[type="text"]:focus, textarea:focus {
+      border-color: var(--accent);
+    }
+
+    textarea {
+      resize: vertical;
+      min-height: 110px;
+    }
+
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 8px;
+      padding: 12px 16px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      font-family: inherit;
+      transition: background 0.15s, transform 0.05s;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    button:active { transform: scale(0.98); }
+
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+
+    .btn-secondary { background: var(--surface-hover); color: var(--text); border: 1px solid var(--border); }
+    .btn-secondary:hover { background: #2c313d; }
+
+    .btn-danger-outline {
+      background: transparent;
+      color: var(--danger);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      padding: 6px 12px;
+      font-size: 0.82rem;
+    }
+    .btn-danger-outline:hover { background: rgba(239, 68, 68, 0.1); }
+
+    .btn-sm { padding: 6px 10px; font-size: 0.8rem; }
+
+    /* Pairing View */
+    .pairing-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      align-items: center;
+      text-align: center;
+    }
+
+    .code-input-row {
+      display: flex;
+      gap: 8px;
+      width: 100%;
+    }
+
+    #joinCodeInput {
+      text-align: center;
+      letter-spacing: 0.35em;
+      font-size: 1.35rem;
+      font-weight: 700;
+      max-width: 180px;
+    }
+
+    .divider {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      color: var(--text-muted);
+      font-size: 0.8rem;
+      gap: 12px;
+    }
+    .divider::before, .divider::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+
+    .qr-wrapper {
+      background: #ffffff;
+      padding: 12px;
+      border-radius: 10px;
+      display: inline-block;
+      margin: 4px auto;
+    }
+
+    .room-code-display {
+      font-size: 2rem;
+      font-weight: 800;
+      letter-spacing: 0.25em;
+      color: var(--accent);
+      margin-top: 4px;
+    }
+
+    /* Transfer View */
+    .room-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.88rem;
+      color: var(--text-muted);
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .room-bar strong {
+      color: var(--text);
+      letter-spacing: 0.1em;
+      font-size: 1rem;
+    }
+
+    .incoming-box {
+      background: rgba(59, 130, 246, 0.08);
+      border: 1px solid rgba(59, 130, 246, 0.3);
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .incoming-label {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--accent);
+      font-weight: 700;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    #incomingText {
+      font-size: 0.98rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 180px;
+      overflow-y: auto;
+      user-select: all;
+      background: var(--bg);
+      padding: 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+
+    .hint {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      text-align: right;
+    }
+
+    /* History */
+    .history-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .history-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .history-item {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .history-text {
+      font-size: 0.88rem;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex: 1;
+    }
+
+    .empty-state {
+      color: var(--text-muted);
+      font-size: 0.88rem;
+      text-align: center;
+      padding: 12px 0;
+    }
+
+    /* Toast Notification */
+    #toast-container {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .toast {
+      background: #1f2937;
+      color: #fff;
+      border: 1px solid var(--border);
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      font-weight: 500;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+      opacity: 0;
+      transform: translateY(10px);
+      transition: opacity 0.2s, transform 0.2s;
+    }
+
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.success { border-color: var(--success); }
+    .toast.error { border-color: var(--danger); }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <!-- Top Header -->
+    <header>
+      <div class="brand">⚡ QuickDrop</div>
+      <div id="statusBadge" class="status-badge">
+        <span class="status-dot"></span>
+        <span id="statusText">Disconnected</span>
+      </div>
+    </header>
+
+    <!-- View 1: Pairing / Connection -->
+    <section id="pairingView" class="card">
+      <div class="pairing-grid">
+        <div>
+          <h2 style="font-size: 1.15rem; margin-bottom: 4px;">Pair Devices</h2>
+          <p style="font-size: 0.88rem; color: var(--text-muted);">
+            Connect PC & Mobile via a 4-digit room code or scan the QR code.
+          </p>
+        </div>
+
+        <button id="createRoomBtn" class="btn-primary" style="width: 100%;">
+          Generate New 4-Digit Room & QR
+        </button>
+
+        <div class="divider">OR JOIN EXISTING</div>
+
+        <div class="code-input-row" style="justify-content: center;">
+          <input type="text" id="joinCodeInput" maxlength="4" inputmode="numeric" placeholder="0000" />
+          <button id="joinRoomBtn" class="btn-secondary">Join</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- View 2: Active Transfer -->
+    <section id="transferView" class="card hidden">
+      <div class="room-bar">
+        <span>Room Code: <strong id="activeRoomCode">----</strong></span>
+        <div style="display: flex; gap: 8px;">
+          <button id="toggleQrBtn" class="btn-secondary btn-sm">Show QR</button>
+          <button id="disconnectBtn" class="btn-danger-outline">Disconnect</button>
+        </div>
+      </div>
+
+      <!-- Collapsible QR Panel inside Transfer View -->
+      <div id="qrPanel" class="hidden" style="text-align: center; padding: 8px 0;">
+        <div class="qr-wrapper" id="qrcode"></div>
+        <div class="room-code-display" id="qrCodeLabel">----</div>
+        <p style="font-size: 0.8rem; color: var(--text-muted);">Scan on mobile to auto-join</p>
+      </div>
+
+      <!-- Send Text Area -->
+      <div>
+        <textarea id="sendInput" placeholder="Type or paste text to send instantly..."></textarea>
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px;">
+          <span class="hint">Tip: Ctrl+Enter / Cmd+Enter to send</span>
+          <button id="sendBtn" class="btn-primary">Send Text</button>
+        </div>
+      </div>
+
+      <!-- Incoming Text Card -->
+      <div class="incoming-box">
+        <div class="incoming-label">
+          <span>Latest Received</span>
+          <span id="incomingTime">Waiting...</span>
+        </div>
+        <div id="incomingText">No text received yet in this session.</div>
+        <button id="copyIncomingBtn" class="btn-primary" style="width: 100%; background: var(--success);">
+          Copy Now
+        </button>
+      </div>
+    </section>
+
+    <!-- Recent History -->
+    <section id="historyView" class="card hidden">
+      <div class="history-header">
+        <h3 style="font-size: 0.95rem;">Recent History (Last 10)</h3>
+        <button id="clearHistoryBtn" class="btn-danger-outline">Clear All</button>
+      </div>
+      <div id="historyList" class="history-list">
+        <div class="empty-state">No transfers yet.</div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container"></div>
+
+  <script>
+    /*************************************************************************
+     * 1. FIREBASE CONFIGURATION — PASTE YOUR OWN PROJECT KEYS BELOW
+     *************************************************************************/
+    const FIREBASE_CONFIG = {
+        apiKey: "AIzaSyD4iB3VaL1KemzqQomeEq5n8MfXZbIFI-A",
+        authDomain: "transs-fer.firebaseapp.com",
+        databaseURL: "https://transs-fer-default-rtdb.firebaseio.com",
+        projectId: "transs-fer",
+        storageBucket: "transs-fer.firebasestorage.app",
+        messagingSenderId: "1057810214309",
+        appId: "1:1057810214309:web:55f584c110d87089d10c4c",
+        measurementId: "G-YQEMBPFM57"
+    };
+
+    // Initialize Firebase
+    firebase.initializeApp(FIREBASE_CONFIG);
+    const db = firebase.database();
+
+    /*************************************************************************
+     * 2. STATE & CONSTANTS
+     *************************************************************************/
+    const STORAGE_KEY_ROOM = "quickdrop_room_code";
+    const STORAGE_KEY_HISTORY = "quickdrop_history";
+    const DEVICE_ID = "dev_" + Math.random().toString(36).substring(2, 10);
+
+    let currentRoom = null;
+    let roomRef = null;
+    let lastTimestamp = 0;
+    let historyItems = JSON.parse(localStorage.getItem(STORAGE_KEY_HISTORY) || "[]");
+
+    // DOM Elements
+    const statusBadge = document.getElementById("statusBadge");
+    const statusText = document.getElementById("statusText");
+    const pairingView = document.getElementById("pairingView");
+    const transferView = document.getElementById("transferView");
+    const historyView = document.getElementById("historyView");
+    const createRoomBtn = document.getElementById("createRoomBtn");
+    const joinCodeInput = document.getElementById("joinCodeInput");
+    const joinRoomBtn = document.getElementById("joinRoomBtn");
+    const activeRoomCode = document.getElementById("activeRoomCode");
+    const qrPanel = document.getElementById("qrPanel");
+    const qrcodeContainer = document.getElementById("qrcode");
+    const qrCodeLabel = document.getElementById("qrCodeLabel");
+    const toggleQrBtn = document.getElementById("toggleQrBtn");
+    const disconnectBtn = document.getElementById("disconnectBtn");
+    const sendInput = document.getElementById("sendInput");
+    const sendBtn = document.getElementById("sendBtn");
+    const incomingTextEl = document.getElementById("incomingText");
+    const incomingTimeEl = document.getElementById("incomingTime");
+    const copyIncomingBtn = document.getElementById("copyIncomingBtn");
+    const historyList = document.getElementById("historyList");
+    const clearHistoryBtn = document.getElementById("clearHistoryBtn");
+
+    /*************************************************************************
+     * 3. UI HELPERS & TOASTS
+     *************************************************************************/
+    function showToast(message, type = "info") {
+      const container = document.getElementById("toast-container");
+      const toast = document.createElement("div");
+      toast.className = `toast ${type}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      requestAnimationFrame(() => toast.classList.add("show"));
+      setTimeout(() => {
+        toast.classList.remove("show");
+        setTimeout(() => toast.remove(), 250);
+      }, 2800);
+    }
+
+    function setConnectionStatus(state) {
+      statusBadge.className = "status-badge";
+      if (state === "connected") {
+        statusBadge.classList.add("connected");
+        statusText.textContent = "Connected";
+      } else if (state === "waiting") {
+        statusBadge.classList.add("waiting");
+        statusText.textContent = "Waiting...";
+      } else {
+        statusText.textContent = "Disconnected";
+      }
+    }
+
+    async function copyTextToClipboard(text, silentIfBlocked = false) {
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast("Copied to clipboard!", "success");
+      } catch (err) {
+        if (!silentIfBlocked) {
+          showToast("Clipboard blocked — tap Copy Now or select text manually", "error");
+        }
+      }
+    }
+
+    function renderQR(code) {
+      qrcodeContainer.innerHTML = "";
+      qrCodeLabel.textContent = code;
+      const baseUrl = window.location.origin + window.location.pathname;
+      const joinUrl = `${baseUrl}?code=${code}`;
+      new QRCode(qrcodeContainer, {
+        text: joinUrl,
+        width: 160,
+        height: 160,
+        colorDark: "#000000",
+        colorLight: "#ffffff"
+      });
+    }
+
+    function addToHistory(text) {
+      if (!text || (historyItems.length > 0 && historyItems[0] === text)) return;
+      historyItems.unshift(text);
+      if (historyItems.length > 10) historyItems.pop();
+      localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(historyItems));
+      renderHistory();
+    }
+
+    function renderHistory() {
+      historyList.innerHTML = "";
+      if (historyItems.length === 0) {
+        historyList.innerHTML = `<div class="empty-state">No transfers yet.</div>`;
+        return;
+      }
+      historyItems.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "history-item";
+
+        const textSpan = document.createElement("span");
+        textSpan.className = "history-text";
+        textSpan.textContent = item;
+        textSpan.title = item;
+
+        const copyBtn = document.createElement("button");
+        copyBtn.className = "btn-secondary btn-sm";
+        copyBtn.textContent = "Copy";
+        copyBtn.onclick = () => copyTextToClipboard(item);
+
+        row.appendChild(textSpan);
+        row.appendChild(copyBtn);
+        historyList.appendChild(row);
+      });
+    }
+
+    /*************************************************************************
+     * 4. FIREBASE ROOM SYNC
+     *************************************************************************/
+    function connectToRoom(code, showQrImmediately = false) {
+      if (!/^\d{4}$/.test(code)) {
+        showToast("Please enter a valid 4-digit code", "error");
+        return;
+      }
+
+      if (roomRef) roomRef.off();
+
+      currentRoom = code;
+      localStorage.setItem(STORAGE_KEY_ROOM, code);
+
+      // Update UI
+      pairingView.classList.add("hidden");
+      transferView.classList.remove("hidden");
+      historyView.classList.remove("hidden");
+      activeRoomCode.textContent = code;
+      setConnectionStatus("waiting");
+      renderQR(code);
+      renderHistory();
+
+      if (showQrImmediately) {
+        qrPanel.classList.remove("hidden");
+        toggleQrBtn.textContent = "Hide QR";
+      } else {
+        qrPanel.classList.add("hidden");
+        toggleQrBtn.textContent = "Show QR";
+      }
+
+      // Listen to Firebase room node
+      roomRef = db.ref(`rooms/${code}`);
+      roomRef.on(
+        "value",
+        (snapshot) => {
+          setConnectionStatus("connected");
+          const data = snapshot.val();
+          if (!data || !data.text) return;
+
+          // Avoid duplicate alerts on same timestamp
+          if (data.timestamp && data.timestamp === lastTimestamp) return;
+          lastTimestamp = data.timestamp || Date.now();
+
+          incomingTextEl.textContent = data.text;
+          const timeStr = new Date(lastTimestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+          incomingTimeEl.textContent = timeStr;
+
+          addToHistory(data.text);
+
+          // Auto-select & auto-copy only if tab is focused and sent from another device
+          if (data.sender !== DEVICE_ID) {
+            const range = document.createRange();
+            range.selectNodeContents(incomingTextEl);
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+
+            if (document.hasFocus()) {
+              copyTextToClipboard(data.text, true);
+            } else {
+              showToast("New text received!", "success");
+            }
+          }
+        },
+        (error) => {
+          setConnectionStatus("disconnected");
+          showToast("Firebase connection error. Check config.", "error");
+        }
+      );
+    }
+
+    function sendText() {
+      const text = sendInput.value.trim();
+      if (!text) {
+        showToast("Enter some text first", "error");
+        return;
+      }
+      if (!currentRoom) return;
+
+      const payload = {
+        text: text,
+        timestamp: Date.now(),
+        sender: DEVICE_ID
+      };
+
+      db.ref(`rooms/${currentRoom}`).set(payload)
+        .then(() => {
+          sendInput.value = "";
+          showToast("Sent!", "success");
+        })
+        .catch(() => {
+          showToast("Failed to send. Check Firebase rules.", "error");
+        });
+    }
+
+    function disconnectRoom() {
+      if (roomRef) {
+        roomRef.off();
+        roomRef = null;
+      }
+      currentRoom = null;
+      lastTimestamp = 0;
+      localStorage.removeItem(STORAGE_KEY_ROOM);
+
+      pairingView.classList.remove("hidden");
+      transferView.classList.add("hidden");
+      historyView.classList.add("hidden");
+      setConnectionStatus("disconnected");
+      showToast("Disconnected from room");
+    }
+
+    /*************************************************************************
+     * 5. EVENT LISTENERS & AUTO-INIT
+     *************************************************************************/
+    createRoomBtn.addEventListener("click", () => {
+      const randomCode = Math.floor(1000 + Math.random() * 9000).toString();
+      connectToRoom(randomCode, true);
+      showToast(`Created room ${randomCode}`, "success");
+    });
+
+    joinRoomBtn.addEventListener("click", () => {
+      connectToRoom(joinCodeInput.value.trim(), false);
+    });
+
+    joinCodeInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") connectToRoom(joinCodeInput.value.trim(), false);
+    });
+
+    toggleQrBtn.addEventListener("click", () => {
+      const isHidden = qrPanel.classList.toggle("hidden");
+      toggleQrBtn.textContent = isHidden ? "Show QR" : "Hide QR";
+    });
+
+    disconnectBtn.addEventListener("click", disconnectRoom);
+
+    sendBtn.addEventListener("click", sendText);
+
+    sendInput.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        sendText();
+      }
+    });
+
+    copyIncomingBtn.addEventListener("click", () => {
+      copyTextToClipboard(incomingTextEl.textContent);
+    });
+
+    clearHistoryBtn.addEventListener("click", () => {
+      historyItems = [];
+      localStorage.removeItem(STORAGE_KEY_HISTORY);
+      renderHistory();
+      showToast("History cleared");
+    });
+
+    // Auto-connect via URL ?code=XXXX or saved localStorage session
+    window.addEventListener("DOMContentLoaded", () => {
+      const params = new URLSearchParams(window.location.search);
+      const urlCode = params.get("code");
+      const savedCode = localStorage.getItem(STORAGE_KEY_ROOM);
+
+      if (urlCode && /^\d{4}$/.test(urlCode)) {
+        connectToRoom(urlCode, false);
+        showToast(`Joined room ${urlCode} via QR`, "success");
+      } else if (savedCode && /^\d{4}$/.test(savedCode)) {
+        connectToRoom(savedCode, false);
+      }
+    });
+  </script>
+</body>
+</html>
